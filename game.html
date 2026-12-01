@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Comet Courier</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080d1d;color:#fff;font-family:Arial,Helvetica,sans-serif}body{display:grid;place-items:center}canvas{width:min(100vw,177.7778vh);height:min(56.25vw,100vh);display:block;background:#081123}.hint{position:fixed;left:16px;bottom:12px;color:#aab8da;font-size:12px;letter-spacing:1px;text-transform:uppercase;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="game" width="1600" height="900" aria-label="Comet Courier arcade game"></canvas>
+<div class="hint">Move: WASD / arrows · collect stars · dodge asteroids</div>
+<script>
+(() => {
+  const canvas = document.querySelector('#game');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  const demo = new URLSearchParams(location.search).has('demo');
+  const shot = new URLSearchParams(location.search).get('shot');
+  const keys = new Set();
+  let time = 0, score = 0, lives = 3, ended = false, won = false, endAge = 0;
+  const ship = { x: 390, y: 500, vx: 0, vy: 0, invuln: 0 };
+  const stars = [], rocks = [], sparks = [], dust = [];
+  let seed = 918273;
+  const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  for (let i = 0; i < 100; i++) dust.push({ x: rand() * W, y: rand() * H, r: 1 + rand() * 2, v: 18 + rand() * 52 });
+  for (let i = 0; i < 8; i++) stars.push({ x: 520 + i * 125, y: 180 + rand() * 540, phase: rand() * 6.28, got: false });
+  for (let i = 0; i < 13; i++) rocks.push({ x: 560 + i * 132, y: 100 + rand() * 700, r: 20 + rand() * 27, phase: rand() * 6.28, spin: (rand() - .5) * 1.5 });
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  function burst(x, y, color, n = 14) {
+    for (let i = 0; i < n; i++) { const a = rand() * Math.PI * 2, speed = 65 + rand() * 230; sparks.push({ x, y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, life: .45 + rand() * .6, max: .45 + rand() * .6, color, r: 2 + rand() * 5 }); }
+  }
+  function reset() { time = 0; score = 0; lives = 3; ended = false; won = false; endAge = 0; ship.x = 390; ship.y = 500; ship.vx = 0; ship.vy = 0; ship.invuln = 0; stars.forEach(s => s.got = false); }
+  function update(dt) {
+    time += dt;
+    dust.forEach(p => { p.x -= p.v * dt; if (p.x < -5) { p.x = W + 5; p.y = rand() * H; } });
+    if (ended) { endAge += dt; if (demo && endAge > 3) reset(); return; }
+    let dx = 0, dy = 0;
+    if (demo) {
+      const target = stars.filter(s => !s.got).sort((a, b) => Math.hypot(a.x - ship.x, a.y - ship.y) - Math.hypot(b.x - ship.x, b.y - ship.y))[0];
+      if (target) { dx = clamp((target.x - ship.x) / 120, -1, 1); dy = clamp((target.y - ship.y) / 90, -1, 1); }
+      rocks.forEach(r => { if (Math.hypot(r.x - ship.x, r.y - ship.y) < 100) dy += ship.y < r.y ? -1 : 1; });
+    } else {
+      dx = Number(keys.has('ArrowRight') || keys.has('d')) - Number(keys.has('ArrowLeft') || keys.has('a'));
+      dy = Number(keys.has('ArrowDown') || keys.has('s')) - Number(keys.has('ArrowUp') || keys.has('w'));
+    }
+    ship.vx += dx * 900 * dt; ship.vy += dy * 900 * dt;
+    ship.vx *= Math.pow(.88, dt * 60); ship.vy *= Math.pow(.88, dt * 60);
+    ship.x = clamp(ship.x + ship.vx * dt, 100, 1490); ship.y = clamp(ship.y + ship.vy * dt, 115, 790);
+    ship.invuln = Math.max(0, ship.invuln - dt);
+    stars.forEach(s => { if (!s.got && Math.hypot(s.x - ship.x, s.y - ship.y) < 42) { s.got = true; score += 100; burst(s.x, s.y, '#ffe56d', 22); } });
+    rocks.forEach(r => { r.phase += r.spin * dt; if (!ship.invuln && Math.hypot(r.x - ship.x, r.y - ship.y) < r.r + 28) { lives--; ship.invuln = 1.5; burst(ship.x, ship.y, '#ff6a9a', 26); ship.x = 390; ship.y = 500; if (lives <= 0) ended = true; } });
+    sparks.forEach(p => { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= .98; p.vy *= .98; p.life -= dt; });
+    while (sparks.length && sparks[0].life <= 0) sparks.shift();
+    if (stars.every(s => s.got)) { ended = true; won = true; }
+    if (demo && time > 42 && !ended) ended = true;
+  }
+  function text(str, x, y, size, color = '#fff', align = 'left', weight = 700) { ctx.font = `${weight} ${size}px Arial,Helvetica,sans-serif`; ctx.textAlign = align; ctx.fillStyle = color; ctx.fillText(str, x, y); }
+  function draw() {
+    const bg = ctx.createLinearGradient(0, 0, W, H); bg.addColorStop(0, '#10183a'); bg.addColorStop(.5, '#10102a'); bg.addColorStop(1, '#18122f'); ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    dust.forEach(p => { ctx.globalAlpha = .35 + .35 * Math.sin(time * 2 + p.x); ctx.fillStyle = '#90baff'; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill(); }); ctx.globalAlpha = 1;
+    ctx.strokeStyle = 'rgba(86,118,190,.14)'; ctx.lineWidth = 1; for (let x = 0; x < W; x += 80) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); } for (let y = 0; y < H; y += 80) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+    stars.forEach(s => { if (s.got) return; const pulse = 1 + .18 * Math.sin(time * 5 + s.phase); ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(time * .7 + s.phase); ctx.shadowColor = '#ffe56d'; ctx.shadowBlur = 28; ctx.fillStyle = '#ffe56d'; ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5 - Math.PI / 2, r = (i % 2 ? 12 : 25) * pulse; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); } ctx.closePath(); ctx.fill(); ctx.restore(); });
+    rocks.forEach(r => { ctx.save(); ctx.translate(r.x, r.y); ctx.rotate(r.phase); ctx.shadowColor = '#f16a9e'; ctx.shadowBlur = 24; ctx.fillStyle = '#98476f'; ctx.strokeStyle = '#ff8aad'; ctx.lineWidth = 4; ctx.beginPath(); for (let i = 0; i < 9; i++) { const a = i * Math.PI * 2 / 9, rr = r.r * (.78 + .22 * Math.sin(i * 8 + r.phase)); ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore(); });
+    sparks.forEach(p => { ctx.globalAlpha = clamp(p.life / p.max, 0, 1); ctx.fillStyle = p.color; ctx.shadowColor = p.color; ctx.shadowBlur = 16; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill(); }); ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+    ctx.save(); ctx.translate(ship.x, ship.y); ctx.rotate(Math.atan2(ship.vy, ship.vx || 1)); if (ship.invuln && Math.floor(time * 16) % 2) ctx.globalAlpha = .3;
+    ctx.shadowColor = '#54f1ff'; ctx.shadowBlur = 36; ctx.fillStyle = '#63edff'; ctx.strokeStyle = '#eaffff'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(36, 0); ctx.lineTo(-24, -22); ctx.lineTo(-13, 0); ctx.lineTo(-24, 22); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(3, 0, 7, 0, 7); ctx.fill();
+    ctx.fillStyle = '#ff9a59'; ctx.shadowColor = '#ff8148'; ctx.beginPath(); ctx.moveTo(-18, -9); ctx.lineTo(-47 - rand() * 9, 0); ctx.lineTo(-18, 9); ctx.fill(); ctx.restore(); ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(7,10,27,.78)'; ctx.fillRect(0, 0, W, 105); text('COMET COURIER', 62, 67, 30, '#8da6d9', 'left', 700); text(String(score).padStart(4, '0'), 800, 76, 64, '#fff', 'center', 800); text('STARS', 800, 97, 16, '#ffe56d', 'center', 700); text(`♥  ${lives}`, 1510, 70, 42, '#ff6a9a', 'right', 800);
+    ctx.fillStyle = 'rgba(255,255,255,.17)'; ctx.fillRect(62, 125, 260, 9); ctx.fillStyle = '#ffe56d'; ctx.fillRect(62, 125, 260 * score / 800, 9); text('COLLECT 8 STARS', 62, 157, 16, '#aab8da', 'left', 700);
+    if (ended) { ctx.fillStyle = 'rgba(5,8,24,.65)'; ctx.fillRect(0, 0, W, H); text(won ? 'DELIVERY COMPLETE!' : 'SHIP DOWN', 800, 420, 68, won ? '#ffe56d' : '#ff83a9', 'center', 800); text(won ? 'ALL STARS DELIVERED' : 'THE ASTEROIDS WIN THIS RUN', 800, 472, 23, '#fff', 'center', 700); }
+    if (!demo && time < 4 && !ended) { ctx.fillStyle = 'rgba(6,10,30,.68)'; ctx.fillRect(80, 710, 500, 92); text('READY, COURIER?', 108, 749, 24, '#fff', 'left', 800); text('COLLECT 8 STARS. DODGE THE ROCKS.', 108, 780, 17, '#b8c7e7', 'left', 700); }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.min(.035, (now - last) / 1000); last = now; if (!shot) update(dt); draw(); if (shot) { window.__shotReady = true; return; } requestAnimationFrame(frame); }
+  window.addEventListener('keydown', e => { keys.add(e.key); if (e.key === ' ' && ended) reset(); });
+  window.addEventListener('keyup', e => keys.delete(e.key));
+    if (shot) { time = shot === 'win' ? 31 : 12; score = shot === 'win' ? 800 : 400; stars.forEach((s, i) => s.got = shot === 'win' || i < 4); ship.x = 1000; ship.y = 470; if (shot === 'win') { ended = true; won = true; } requestAnimationFrame(frame); }
+  else requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
